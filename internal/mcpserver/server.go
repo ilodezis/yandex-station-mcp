@@ -108,6 +108,7 @@ type StatusOut struct {
 	Reachable     bool          `json:"reachable"`
 	Error         string        `json:"error,omitempty"`
 	VolumePercent int           `json:"volume_percent"`
+	AliceState    string        `json:"alice_state,omitempty" jsonschema:"live Alice assistant state (idle, listening, speaking, busy)"`
 	UptimeSeconds int           `json:"uptime_seconds"`
 	RingDark      bool          `json:"ring_dark" jsonschema:"true when pixel 0 of the ring is black"`
 	QuietMode     bool          `json:"quiet_mode" jsonschema:"true when the speaker will not talk now"`
@@ -163,7 +164,7 @@ func New(p Profile, svc *service.Service, opt Options) *mcp.Server {
 	if allowed(p, "announce") {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name:        "announce",
-			Description: "Tell the user something through the speaker. Chooses voice, a coloured ring or silence by itself from urgency and the quiet mode; the result says which one happened. Voice is rationed, so do not call it for routine progress.",
+			Description: "Tell the user something through the speaker. Chooses voice, a coloured ring or silence by itself from urgency, live Alice state and the quiet mode; the result says which one happened. Voice is rationed, so do not call it for routine progress.",
 			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &f, DestructiveHint: &f},
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, in AnnounceIn) (*mcp.CallToolResult, AnnounceOut, error) {
 			u, err := service.ParseUrgency(in.Urgency)
@@ -184,7 +185,7 @@ func New(p Profile, svc *service.Service, opt Options) *mcp.Server {
 	if allowed(p, "set_volume") {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name:        "set_volume",
-			Description: "Set the speaker volume in percent (0-100). It is the speaker-wide Master volume, also used by Alice and AirPlay.",
+			Description: "Set the speaker volume in percent (0-100), synced with Alice, the LED ring and AirPlay.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &f, DestructiveHint: &f},
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, in VolumeIn) (*mcp.CallToolResult, VolumeOut, error) {
 			n, err := st.SetVolume(ctx, in.Percent)
@@ -227,13 +228,13 @@ func New(p Profile, svc *service.Service, opt Options) *mcp.Server {
 	if allowed(p, "status") {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name:        "status",
-			Description: "Read the speaker state: reachability, volume, uptime, whether the ring is dark, pending timers and whether quiet mode is on.",
+			Description: "Read the speaker state: reachability, volume, live Alice state, uptime, whether the ring is dark, pending timers and whether quiet mode is on.",
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &t},
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, StatusOut, error) {
 			s := st.Status(ctx)
 			out := StatusOut{
 				Reachable: s.Reachable, Error: s.Error, VolumePercent: s.VolumePercent,
-				UptimeSeconds: s.UptimeSeconds, QuietMode: svc.Quiet(), Timers: []StatusTimer{},
+				AliceState: s.AliceState, UptimeSeconds: s.UptimeSeconds, QuietMode: svc.Quiet(), Timers: []StatusTimer{},
 				RingDark:   strings.Trim(s.LEDFirstPixel, "0") == "",
 				AmbientLux: s.AmbientLux,
 				IsDark:     s.IsDark,

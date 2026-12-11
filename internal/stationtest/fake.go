@@ -9,11 +9,12 @@ import (
 
 // Fake records every command and answers from Replies (first key that is a substring of the command).
 type Fake struct {
-	mu      sync.Mutex
-	Cmds    []string
-	Replies map[string]string
-	Err     error
-	Stdins  [][]byte
+	mu        sync.Mutex
+	Cmds      []string
+	Replies   map[string]string
+	ReplyFunc func(cmd string) (string, error, bool)
+	Err       error
+	Stdins    [][]byte
 }
 
 // Run implements station.Runner.
@@ -29,6 +30,11 @@ func (f *Fake) RunStdin(_ context.Context, cmd string, stdin []byte) (string, er
 	f.Stdins = append(f.Stdins, stdin)
 	if f.Err != nil {
 		return "", f.Err
+	}
+	if f.ReplyFunc != nil {
+		if v, err, ok := f.ReplyFunc(cmd); ok {
+			return v, err
+		}
 	}
 	// Exact match first
 	if v, ok := f.Replies[cmd]; ok {

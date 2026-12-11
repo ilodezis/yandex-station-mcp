@@ -141,6 +141,11 @@ type volumeResponse struct {
 	Volume  int `json:"volume"`
 }
 
+// AliceState is not exposed over the Luna HTTP API.
+func (l *LunaBackend) AliceState(_ context.Context) (string, error) {
+	return "", nil
+}
+
 // Status queries the speaker status via Luna HTTP API.
 func (l *LunaBackend) Status(ctx context.Context) Status {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -41,7 +41,8 @@ func (b *SSHBackend) Say(ctx context.Context, text string) error {
 	return err
 }
 
-// SetVolume sets the Master volume, percent 0..MaxVolume.
+// SetVolume sets the speaker playback volume (percent 0..MaxVolume) using quasarc
+// when available (staying in sync with the LED ring and companion app), with ALSA amixer fallback.
 func (b *SSHBackend) SetVolume(ctx context.Context, percent int) (int, error) {
 	if percent < 0 || percent > 100 {
 		return 0, fmt.Errorf("volume %d is out of range 0..100", percent)
@@ -50,10 +51,20 @@ func (b *SSHBackend) SetVolume(ctx context.Context, percent int) (int, error) {
 	if applied > b.cfg.MaxVolume {
 		applied = b.cfg.MaxVolume
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	_, err := b.r.Run(ctx, fmt.Sprintf("amixer set Master %d%%", applied))
-	return applied, err
+	cmd := fmt.Sprintf(
+		"if [ -x %[1]s ]; then %[1]s volume set %[2]d || amixer set Master %[2]d%%; else amixer set Master %[2]d%%; fi",
+		quasarcPath, applied,
+	)
+	out, err := b.r.Run(ctx, cmd)
+	if err != nil {
+		return 0, err
+	}
+	if v, ok := parseQuasarcVolume(out); ok {
+		return v, nil
+	}
+	return applied, nil
 }
 
 // PlaySound plays one of the allowlisted signals.
@@ -93,13 +104,30 @@ func (b *SSHBackend) Timer(ctx context.Context, d time.Duration, text string) (T
 
 // Status queries the speaker. An unreachable speaker is a result, not an error.
 func (b *SSHBackend) Status(ctx context.Context) Status {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	out, err := b.r.Run(ctx, statusCmd)
 	if err != nil {
 		return Status{Reachable: false, Error: err.Error()}
 	}
 	return parseStatus(out)
+}
+
+// AliceState reads the live assistant state via quasarc.
+// Returns an empty string without error when quasarc is not present on the speaker.
+func (b *SSHBackend) AliceState(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := fmt.Sprintf("if [ -x %[1]s ]; then %[1]s alice-state -timeout 3s 2>/dev/null; fi", quasarcPath)
+	out, err := b.r.Run(ctx, cmd)
+	if err != nil {
+		return "", err
+	}
+	state, ok := parseQuasarcAliceState(out)
+	if !ok && strings.TrimSpace(out) != "" {
+		return "", fmt.Errorf("parse alice-state output %q", strings.TrimSpace(out))
+	}
+	return state, nil
 }
 
 // AmbientLight reads the ambient illuminance in lux from the LTR-308 sensor,

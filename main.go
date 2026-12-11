@@ -138,7 +138,11 @@ func run() error {
 		return err
 	}
 	ledOn := envBool("LED_ENABLED", true)
-	svc := service.New(st, q, service.Options{LEDEnabled: ledOn, VoiceBudget: budget})
+	svc := service.New(st, q, service.Options{
+		LEDEnabled:      ledOn,
+		VoiceBudget:     budget,
+		CheckAliceState: envBool("CHECK_ALICE_STATE", true),
+	})
 
 	tokens := map[mcpserver.Profile]string{
 		mcpserver.Agent: os.Getenv("TOKEN_AGENT"),

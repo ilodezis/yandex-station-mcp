@@ -13,6 +13,7 @@ type Backend interface {
 	PlaySound(ctx context.Context, name string) error
 	Timer(ctx context.Context, d time.Duration, text string) (TimerInfo, error)
 	Status(ctx context.Context) Status
+	AliceState(ctx context.Context) (string, error)
 	AmbientLight(ctx context.Context) (float64, bool, error)
 	PlayerControl(ctx context.Context, action string) error
 	SetDND(ctx context.Context, enable bool) error

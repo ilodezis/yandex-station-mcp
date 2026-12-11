@@ -151,3 +151,132 @@ func TestParseUrgency(t *testing.T) {
 		t.Error("unknown urgency must fail")
 	}
 }
+
+func setupWithAliceCheck(led bool, budget int, replyFunc func(string) (string, error, bool)) (*service.Service, *stationtest.Fake, *int) {
+	now := time.Unix(1_000_000, 0)
+	sleeps := 0
+	f := &stationtest.Fake{ReplyFunc: replyFunc}
+	st := station.New(f, station.DefaultConfig())
+	svc := service.New(st, fixedQuiet(false), service.Options{
+		LEDEnabled:      led,
+		VoiceBudget:     budget,
+		VoiceWindow:     10 * time.Minute,
+		CheckAliceState: true,
+		AliceWait:       3 * time.Second,
+		AlicePoll:       time.Second,
+		Now:             func() time.Time { return now },
+		Sleep: func(_ context.Context, _ time.Duration) error {
+			sleeps++
+			return nil
+		},
+	})
+	return svc, f, &sleeps
+}
+
+func TestAliceStateWaitAndSpeakWhenIdle(t *testing.T) {
+	calls := 0
+	svc, f, sleeps := setupWithAliceCheck(true, 10, func(cmd string) (string, error, bool) {
+		if !strings.Contains(cmd, "alice-state") {
+			return "", nil, false
+		}
+		calls++
+		if calls < 3 {
+			return `{"state":"listening"}`, nil, true
+		}
+		return `{"state":"idle"}`, nil, true
+	})
+
+	d, err := svc.Announce(context.Background(), "чай готов", service.Info)
+	if err != nil || d.Mode != "voice" {
+		t.Fatalf("got %+v, %v; want voice", d, err)
+	}
+	if *sleeps != 2 {
+		t.Errorf("sleeps = %d, want 2", *sleeps)
+	}
+	if got := kinds(f.Commands()); got != "other,other,other,say" {
+		t.Errorf("commands = %s, want 3 alice-state checks then say", got)
+	}
+}
+
+func TestAliceStateBusyDefersNonCriticalWithoutSpendingBudget(t *testing.T) {
+	svc, f, sleeps := setupWithAliceCheck(true, 1, func(cmd string) (string, error, bool) {
+		if strings.Contains(cmd, "alice-state") {
+			return `{"state":"speaking"}`, nil, true
+		}
+		return "", nil, false
+	})
+
+	// Info drops to silent when Alice keeps speaking.
+	d, err := svc.Announce(context.Background(), "мелочь", service.Info)
+	if err != nil || d.Mode != "silent" || d.Reason != "alice is speaking" {
+		t.Fatalf("info: got %+v, %v", d, err)
+	}
+	if *sleeps != 3 {
+		t.Errorf("sleeps = %d, want 3", *sleeps)
+	}
+	for _, c := range f.Commands() {
+		if strings.HasPrefix(c, "say ") {
+			t.Fatalf("must not speak while Alice is speaking: %v", f.Commands())
+		}
+	}
+
+	// Important falls back to amber ring when Alice is still busy.
+	f.Clear()
+	d, err = svc.Announce(context.Background(), "важно", service.Important)
+	if err != nil || d.Mode != "ring" || d.Reason != "alice is speaking: light only" {
+		t.Fatalf("important: got %+v, %v", d, err)
+	}
+	if !strings.Contains(kinds(f.Commands()), "led") || strings.Contains(kinds(f.Commands()), "say") {
+		t.Errorf("expected ring without say, got %v", f.Commands())
+	}
+
+	// Budget of 1 was NOT spent by the deferred announcements, so when Alice becomes idle, Info still speaks.
+	f.Clear()
+	f.ReplyFunc = func(cmd string) (string, error, bool) {
+		if strings.Contains(cmd, "alice-state") {
+			return `{"state":"idle"}`, nil, true
+		}
+		return "", nil, false
+	}
+	d, err = svc.Announce(context.Background(), "можно говорить", service.Info)
+	if err != nil || d.Mode != "voice" {
+		t.Fatalf("after idle: got %+v, %v; want voice (budget preserved)", d, err)
+	}
+}
+
+func TestAliceStateBusyCriticalStillSpeaksAfterWait(t *testing.T) {
+	svc, f, sleeps := setupWithAliceCheck(true, 10, func(cmd string) (string, error, bool) {
+		if strings.Contains(cmd, "alice-state") {
+			return `{"state":"busy"}`, nil, true
+		}
+		return "", nil, false
+	})
+
+	d, err := svc.Announce(context.Background(), "тревога", service.Critical)
+	if err != nil || d.Mode != "voice+ring" {
+		t.Fatalf("critical: got %+v, %v; want voice+ring", d, err)
+	}
+	if *sleeps != 3 {
+		t.Errorf("critical should still wait briefly before interrupting, sleeps = %d", *sleeps)
+	}
+	if !strings.Contains(kinds(f.Commands()), "say,led") {
+		t.Errorf("expected say then led, got %v", f.Commands())
+	}
+}
+
+func TestAliceStateUnavailableSpeaksNormally(t *testing.T) {
+	svc, f, _ := setupWithAliceCheck(true, 10, func(cmd string) (string, error, bool) {
+		if strings.Contains(cmd, "alice-state") {
+			return "", context.DeadlineExceeded, true
+		}
+		return "", nil, false
+	})
+
+	d, err := svc.Announce(context.Background(), "привет", service.Info)
+	if err != nil || d.Mode != "voice" {
+		t.Fatalf("got %+v, %v; want voice fallback when quasarc fails", d, err)
+	}
+	if !strings.Contains(kinds(f.Commands()), "say") {
+		t.Errorf("expected say, got %v", f.Commands())
+	}
+}

@@ -2,8 +2,10 @@ package station
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,8 +16,9 @@ import (
 
 const (
 	// Paths on the speaker. /tmp is RAM: state is lost on reboot, which is what we want.
-	workDir   = "/tmp/stmcp"
-	timersDir = workDir + "/timers"
+	workDir     = "/tmp/stmcp"
+	timersDir   = workDir + "/timers"
+	quasarcPath = "/data/opt/bin/quasarc"
 
 	// LED ring geometry from /dev/fb0: 89 pixels, 32 bpp, 356 bytes per frame.
 	LEDPixels    = 89
@@ -169,6 +172,7 @@ type Status struct {
 	Reachable     bool
 	Error         string
 	VolumePercent int
+	AliceState    string // live Alice state from quasarc (idle, listening, speaking, busy)
 	UptimeSeconds int
 	LEDFirstPixel string // hex of pixel 0, all zeros when the ring is dark
 	Timers        []PendingTimer
@@ -189,11 +193,54 @@ var volRe = regexp.MustCompile(`\[(\d+)%\]`)
 const statusCmd = `amixer sget Master 2>/dev/null | tail -1; echo '--'; cat /proc/uptime; echo '--'; ` +
 	`date +%s; echo '--'; dd if=/dev/fb0 bs=4 count=1 2>/dev/null | od -An -tx1; echo '--'; ` +
 	`for f in ` + timersDir + `/*; do [ -f "$f" ] && echo "$(basename "$f")|$(cat "$f")"; done; echo '--'; ` +
-	`cat /sys/bus/iio/devices/iio:device0/in_intensity_input 2>/dev/null; true`
+	`cat /sys/bus/iio/devices/iio:device0/in_intensity_input 2>/dev/null; echo '--'; ` +
+	`if [ -x ` + quasarcPath + ` ]; then ` + quasarcPath + ` alice-state -timeout 3s 2>/dev/null; fi; echo '--'; ` +
+	`if [ -x ` + quasarcPath + ` ]; then ` + quasarcPath + ` volume get 2>/dev/null; fi; true`
 
 // Status queries the speaker. An unreachable speaker is a result, not an error.
 func (s *Station) Status(ctx context.Context) Status {
 	return s.backend.Status(ctx)
+}
+
+// AliceState reads the live assistant state (idle, listening, speaking, busy).
+func (s *Station) AliceState(ctx context.Context) (string, error) {
+	return s.backend.AliceState(ctx)
+}
+
+func parseQuasarcAliceState(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	var payload struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return "", false
+	}
+	state := strings.TrimSpace(payload.State)
+	if state == "" {
+		return "", false
+	}
+	return state, true
+}
+
+func parseQuasarcVolume(raw string) (int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+		return 0, false
+	}
+	var payload struct {
+		Percent *float64 `json:"percent"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil || payload.Percent == nil {
+		return 0, false
+	}
+	p := int(math.Round(*payload.Percent))
+	if p < 0 || p > 100 {
+		return 0, false
+	}
+	return p, true
 }
 
 func parseStatus(out string) Status {
@@ -240,6 +287,12 @@ func parseStatus(out string) Status {
 			st.AmbientLux = v
 			st.IsDark = v < 2.0
 		}
+	}
+	if state, ok := parseQuasarcAliceState(get(6)); ok {
+		st.AliceState = state
+	}
+	if vol, ok := parseQuasarcVolume(get(7)); ok {
+		st.VolumePercent = vol
 	}
 	return st
 }

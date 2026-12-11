@@ -208,6 +208,33 @@ func TestStatusTool(t *testing.T) {
 	}
 }
 
+func TestStatusToolIncludesQuasarcAliceStateAndVolume(t *testing.T) {
+	r := newRig(t, false, true)
+	r.fake.Replies["amixer sget"] = "Mono: Playback 128 [50%]\n--\n100.0 1.0\n--\n5\n--\n 00 00 00 00\n--\n\n--\n12.0\n--\n" +
+		`{"state":"listening","code":1}` + "\n--\n" + `{"percent":70}` + "\n"
+	res := call(t, r.connect(t, brainTok), "status", nil)
+	if res.IsError {
+		t.Fatalf("%+v", res.Content)
+	}
+	sc, _ := res.StructuredContent.(map[string]any)
+	if sc["alice_state"] != "listening" || sc["volume_percent"] != float64(70) {
+		t.Errorf("status = %v, want alice_state=listening volume_percent=70", sc)
+	}
+}
+
+func TestSetVolumeToolReturnsQuasarcAppliedPercent(t *testing.T) {
+	r := newRig(t, false, true)
+	r.fake.Replies["volume set 62"] = `{"percent":60}` + "\n"
+	res := call(t, r.connect(t, agentTok), "set_volume", map[string]any{"percent": 62})
+	if res.IsError {
+		t.Fatalf("%+v", res.Content)
+	}
+	sc, _ := res.StructuredContent.(map[string]any)
+	if sc["applied"] != float64(60) {
+		t.Errorf("applied = %v, want 60", sc["applied"])
+	}
+}
+
 func TestAmbientLightTool(t *testing.T) {
 	r := newRig(t, false, true)
 	res := call(t, r.connect(t, agentTok), "ambient_light", nil)
