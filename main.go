@@ -58,7 +58,7 @@ func envBool(key string, def bool) bool {
 	return def
 }
 
-// oauthFromEnv builds the claude.ai OAuth gate. It is off (nil) while none of its variables are
+// oauthFromEnv builds the OAuth gate. It is off (nil) while none of its variables are
 // set, so deployments from before OAuth keep starting; a half-set config is an error.
 func oauthFromEnv() (*oauth.Server, error) {
 	pass, sec, csec := os.Getenv("OAUTH_PASSWORD"), os.Getenv("OAUTH_TOKEN_SECRET"), os.Getenv("OAUTH_CLIENT_SECRET")
@@ -69,11 +69,18 @@ func oauthFromEnv() (*oauth.Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	var redirectURIs []string
+	for _, u := range strings.Split(env("OAUTH_REDIRECT_URIS", ""), ",") {
+		if u = strings.TrimSpace(u); u != "" {
+			redirectURIs = append(redirectURIs, u)
+		}
+	}
 	return oauth.NewServer(oauth.Config{
 		Password: pass, TokenSecret: sec, ClientSecret: csec,
-		ClientID:  env("OAUTH_CLIENT_ID", ""),
-		PublicURL: env("PUBLIC_URL", ""),
-		TokenTTL:  int64(days) * 86400,
+		ClientID:     env("OAUTH_CLIENT_ID", ""),
+		PublicURL:    env("PUBLIC_URL", ""),
+		RedirectURIs: redirectURIs,
+		TokenTTL:     int64(days) * 86400,
 	})
 }
 
