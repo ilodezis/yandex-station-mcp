@@ -5,6 +5,7 @@ services:
       args:
         GIT_SHA: ${GIT_SHA:-dev}
         BUILD_DATE: ${BUILD_DATE:-unknown}
+    image: station-mcp:local
     container_name: station-mcp
     env_file: .env
     ports:
